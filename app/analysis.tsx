@@ -1,0 +1,30 @@
+import {useState} from 'react'
+import {FileText} from 'lucide-react'
+import type {Full} from '../lib/service'
+import {config,pl} from '../lib/calendar'
+const f=(v:number,d=6)=>v.toFixed(d).replace('.',',')
+const pc=(v:number,d=3)=>f(v*100,d)+'%'
+export default function Analysis({r,comment,showPrompt}:{r:Full,comment:string|null,showPrompt?:()=>void}){
+ const [idx,change]=useState(0),p=r.pools[idx],base=p.k/p.n
+ const equal=r.pools.every(x=>x.best===0)
+ return <section className="card analysis">
+ <div className="histhead"><h2>{config[r.g].name} · {pl(r.day)}</h2>{showPrompt&&<button className="plain" onClick={showPrompt}><FileText size={17}/>Pokaż prompt</button>}</div>
+ <p>Analiza obejmuje {r.total} losowań od {pl(r.start)} do {pl(r.end)}. Każdy rekord przeszedł kontrolę zakresu i unikalności liczb w obrębie puli.</p>
+ <p>{equal?'Żaden z porównanych modeli nie potwierdził przewagi nad modelem równomiernym. Wszystkie trzy zestawy są równorzędne.':'Model wybrany na walidacji spełnił kryteria na próbie testowej. Nie gwarantuje to przewagi w przyszłości.'}</p>
+ {comment&&<div className="comment"><strong>Komentarz ChatGPT</strong><p>{comment}</p></div>}
+ <div className="table"><table><thead><tr><th>Zestaw</th><th>Liczby</th><th>Szansa w modelu</th><th>Szansa bazowa</th></tr></thead><tbody>{r.sets.map((s,i)=><tr key={i}><td>{i?'Alternatywa '+i:'Główny'}</td><td>{s.nums.map((n,j)=>(j===5&&r.g==='euro'?'+ ':'')+n).join(' ')}</td><td>1 na {Math.round(1/s.prob).toLocaleString('pl-PL')}</td><td>1 na {r.g==='lotto'?'13 983 816':'139 838 160'}</td></tr>)}</tbody></table></div>
+ {r.g==='euro'&&<><p>W analizie liczb głównych uwzględniamy pełne archiwum. Dla dodatkowych stosujemy aktualny zakres 1 do 12 od 25 marca 2022 r.</p><div className="switch">{['Główne 5 z 50','Dodatkowe 2 z 12'].map((l,i)=><button key={i} className={idx===i?'chosen':''} onClick={()=>change(i)}>{l}</button>)}</div></>}
+ <h3>Porównanie modeli</h3><p>Wybrany model to <strong>{p.scores[p.best].name.toLowerCase()}</strong>. Pierwsze {p.validAt} losowań służyło do treningu, kolejne {p.testAt-p.validAt} do walidacji, ostatnie {p.m-p.testAt} do testu. Każdą prognozę obliczono wyłącznie na podstawie wcześniejszych wyników. Niższe wartości Brier i Log Loss oznaczają lepszy wynik.</p>
+ <div className="table"><table><thead><tr>{['Model','Brier','Log Loss','Trafienia','Różnica Brier ± margines','Błąd kalibracji','Log Loss zestawu'].map(s=><th key={s}>{s}</th>)}</tr></thead><tbody>{[...p.scores].sort((a,b)=>a.bs-b.bs).map(s=><tr key={s.name} className={s===p.scores[p.best]?'highlight':''}><td>{s.name}</td><td>{f(s.bs)}</td><td>{f(s.ll)}</td><td>{f(s.hits,3)}</td><td>{f(s.delta)} ± {f(s.ci)}</td><td>{f(s.ece)}</td><td>{f(s.joint,4)}</td></tr>)}</tbody></table></div>
+ <details><summary>Jak wybrano model i zestawy?</summary><p>Kandydat minimalizuje Brier na walidacji. Musi też pokonać model równomierny w obu połowach testu, obniżyć oba wyniki Log Loss i mieć ujemną górną granicę różnicy Brier. Przybliżony margines to 2,64 błędu standardowego sparowanych różnic (korekta Bonferroniego dla sześciu porównań w puli, poziom 5%). Średnia trafień dotyczy wyboru najwyższych ocen z rotacją przy remisach. Kalibracja to średni ważony błąd bezwzględny w 20 przedziałach.</p>
+ <p>Modele wykorzystują częstości wygładzone 8 lub 80 obserwacjami bazowymi, przejścia między losowaniami, powtórzenia, okno 100 wyników oraz średnią ocen. Prawdopodobieństwo zestawu bez zwracania jest proporcjonalne do iloczynu wag szans. Normalizację po wszystkich kombinacjach liczymy za pomocą wielomianu symetrycznego.</p>
+ <p>Przy remisie porządkujemy liczby według kluczy pseudolosowych Mulberry32 i bierzemy kolejne rozłączne grupy. Ziarno {r.seed} powstało z nazwy gry, daty i pełnej wcześniejszej historii (FNV-1a). Rozłączność nie zwiększa szans pojedynczego zestawu.</p></details>
+ <details><summary>Ranking liczb i niepewność</summary><p>{!p.best?'Wszystkie liczby mają tę samą ocenę. Kolejność jest numeryczna. ':''}Suma prawdopodobieństw wynosi {f(p.ranking.reduce((a,x)=>a+x.p,0),3)}. Przedział Wilsona dotyczy historycznej częstości.</p>
+ <div className="table"><table><thead><tr><th>Pozycja</th><th>Liczba</th><th>Baza</th><th>Model</th><th>Różnica (p.p.)</th><th>95% przedział</th></tr></thead><tbody>{p.ranking.map((x,i)=><tr key={i}><td>{p.best?i+1:'1 ='}</td><td>{x.num}</td><td>{pc(base)}</td><td>{pc(x.p)}</td><td>{f(x.p-base===0?0:100*(x.p-base),3)}</td><td>{pc(x.lo,2)} do {pc(x.hi,2)}</td></tr>)}</tbody></table></div></details>
+ <details><summary>Statystyki i zależności</summary><p>Średnia suma liczb wynosi {f(p.mean,2)} (teoretycznie {f(p.k*(p.n+1)/2,2)}), mediana {p.median}, odchylenie standardowe {f(p.sd,2)}. Średni rozstęp wynosi {f(p.range,2)}, średnia liczba parzystych {f(p.even,2)}. Sąsiednie liczby wystąpiły w {pc(p.adjacent,2)} losowań.</p>
+ <p>Entropia częstości liczb to {f(p.entropy,4)} bitów. Skorygowana statystyka χ² wynosi {f(p.chi,3)} przy {p.n-1} stopniach swobody. Najczęstsza para wystąpiła {p.maxPair} razy{p.k>2?', a trójka '+p.maxTriple+' razy':''}. Autokorelacja względem średniej teoretycznej dla kolejnych opóźnień wyniosła {p.lags.map(([l,x])=>l+' ('+f(x,4)+')').join(', ')}.</p>
+ <div className="table"><table><thead><tr><th>Wspólne liczby</th><th>Kolejne losowania</th><th>Model bazowy</th><th>Trafienia w teście</th></tr></thead><tbody>{p.overlap.map((x,i)=><tr key={i}><td>{i}</td><td>{pc(x/(p.m-1))}</td><td>{pc(p.expected[i])}</td><td>{p.scores[p.best].dist[i]}</td></tr>)}</tbody></table></div></details>
+ <details><summary>Symulacje Monte Carlo</summary><p>Po 1 000 000 symulacji na model, w dwóch seriach z różnymi ziarnami. Porównujemy częstości liczb z dokładnymi prawdopodobieństwami marginalnymi. O wyborze decyduje walidacja.</p>
+ <div className="table"><table><thead><tr><th>Model</th><th>Maks. różnica (p.p.)</th><th>Maks. błąd standardowy (p.p.)</th></tr></thead><tbody>{r.mc.map((x,b)=><tr key={b}><td>{p.scores[b].name}</td><td>{f(x[idx].error*100,4)}</td><td>{f(x[idx].se*100,4)}</td></tr>)}</tbody></table></div></details>
+ </section>
+}
